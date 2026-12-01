@@ -937,9 +937,9 @@ const C = (() => {
       const v = $("cVid" + "AB"[k]), miss = $("cVidMiss" + "AB"[k]);
       $("cVidCap" + "AB"[k]).textContent = (k ? shortName(s.person) : (s.person === "Me" ? "You" : shortName(s.person))) +
         ` · real video · ${typeTag(s.type)}${s.confirmed ? " ✓ ball-confirmed" : ""}`;
-      if (s.vid) { if (v.getAttribute("src") !== s.vid) v.src = s.vid; v.style.display = ""; miss.style.display = "none"; }
+      if (s.vid) { setVid(v, s.vid); v.style.display = ""; miss.style.display = "none"; }
       else {
-        v.removeAttribute("src"); v.load(); v.style.display = "none"; miss.style.display = "flex";
+        v.removeAttribute("src"); v.dataset.want = ""; v.load(); v.style.display = "none"; miss.style.display = "flex";
         miss.textContent = s.person === "Me" ? "No video for this stroke."
           : "The real video of this stroke is TV broadcast footage, so it isn't published online. Open the page from your own computer to see it; the 3D model below is made from it.";
       }
@@ -948,6 +948,22 @@ const C = (() => {
     applyMode();
     redraw();
     show(ci);
+  }
+  // Stroke clips are small: download each one completely and play it from memory, so jumping to
+  // any frame is instant online too (falls back to the plain file when opened from disk).
+  const blobs = {};
+  function setVid(v, url) {
+    if (v.dataset.want === url) return;
+    v.dataset.want = url;
+    if (blobs[url]) { v.src = blobs[url]; return; }
+    v.src = url;
+    if (location.protocol.startsWith("http")) {
+      fetch(url).then(r => r.ok ? r.blob() : null).then(b => {
+        if (!b) return;
+        blobs[url] = URL.createObjectURL(b);
+        if (v.dataset.want === url) { const t = v.currentTime; v.src = blobs[url]; v.currentTime = t; }
+      }).catch(() => {});
+    }
   }
   function applyMode() {
     offsets[0].copy(sideBySide ? W(0, 0.7, 0) : W(0, 0, 0));
@@ -1074,8 +1090,18 @@ const C = (() => {
     [cmp.sa, cmp.sb].forEach((s, k) => {
       const v = $("cVid" + "AB"[k]);
       if (!s.vid || v.readyState < 1) return;
-      const t = Math.max(0, Math.min((v.duration || 9) - 0.01, tNow + (s.contact_index + 0.5) / s.fps));
-      if (Math.abs(v.currentTime - t) > 0.012) v.currentTime = t;
+      const end = (v.duration || 9) - 0.01;
+      const t = Math.max(0, Math.min(end, tNow + (s.contact_index + 0.5) / s.fps));
+      if (playing) {
+        const rate = SPEEDS[speedIdx];
+        if (v.playbackRate !== rate) v.playbackRate = rate;
+        if (t >= end) { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - t) > 0.05) v.currentTime = t; return; }
+        if (Math.abs(v.currentTime - t) > 0.12 && !v.seeking) v.currentTime = t;   // only fix real drift
+        if (v.paused) v.play().catch(() => {});
+      } else {
+        if (!v.paused) v.pause();
+        if (Math.abs(v.currentTime - t) > 0.012 && !v.seeking) v.currentTime = t;
+      }
     });
     const ms = cmp.tq[i] * 1000;
     $("cTime").textContent = Math.abs(ms) < 500 / HZ ? "contact" : `${ms > 0 ? "+" : ""}${ms.toFixed(0)} ms ${ms < 0 ? "before" : "after"} contact`;
@@ -1094,7 +1120,10 @@ const C = (() => {
   }
   document.querySelectorAll("[data-cview]").forEach(b => b.onclick = () => setView(b.dataset.cview));
   controls.addEventListener("start", () => { document.querySelectorAll("[data-cview]").forEach(b => b.classList.remove("on")); camera.up.set(0, 1, 0); });
-  function setPlaying(on) { playing = on; $("cPlay").textContent = on ? "Pause" : "Play"; $("cPlay").classList.toggle("on", on); }
+  function setPlaying(on) {
+    playing = on; $("cPlay").textContent = on ? "Pause" : "Play"; $("cPlay").classList.toggle("on", on);
+    if (!on) { ["cVidA", "cVidB"].forEach(id => $(id).pause()); if (cmp) show(frameF); }
+  }
   $("cPlay").onclick = () => setPlaying(!playing);
   $("cSpeed").onclick = () => { speedIdx = (speedIdx + 1) % SPEEDS.length; $("cSpeed").textContent = SPEEDS[speedIdx] + "×"; };
   $("cContact").onclick = () => { setPlaying(false); if (cmp) show(cmp.ci); };
